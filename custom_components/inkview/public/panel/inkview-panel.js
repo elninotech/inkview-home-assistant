@@ -1,21 +1,8 @@
 // InkView sidebar panel: vanilla custom element, no build step.
-// "Simulate data" is panel-only and deliberately not persisted, so a forgotten toggle can't outlive the tab.
+// The total comes from `sensor.inkview_total_energy` (sensor.py); its
+// `contributing_sensors` attribute carries the per-sensor breakdown.
 
-const PERIODS = [
-  { key: "today", label: "Today" },
-  { key: "week", label: "This week" },
-  { key: "month", label: "This month" },
-  { key: "year", label: "This year" },
-];
-
-// In display order.
-const GROUPS = {
-  solar: { label: "Solar produced", short: "Solar", color: "var(--energy-solar-color, #ff9800)" },
-  grid_import: { label: "From the grid", short: "From grid", color: "var(--energy-grid-consumption-color, #488fc2)" },
-  grid_export: { label: "To the grid", short: "To grid", color: "var(--energy-grid-return-color, #8353d1)" },
-  battery_out: { label: "From the battery", short: "From battery", color: "var(--energy-battery-out-color, #4db6ac)" },
-  battery_in: { label: "Into the battery", short: "To battery", color: "var(--energy-battery-in-color, #f06292)" },
-};
+const TOTAL_ENTITY = "sensor.inkview_total_energy";
 
 const REFRESH_MS = 5 * 60 * 1000;
 const DAY = 86400;
@@ -52,86 +39,9 @@ function remainingLabel(seconds) {
   return hours >= 1 ? `${hours} hour${hours === 1 ? "" : "s"}` : "less than an hour";
 }
 
-// Deterministic PRNG so simulated days don't jitter between renders.
-function seeded(seed) {
-  let t = seed >>> 0;
-  return () => {
-    t = (t + 0x6d2b79f5) >>> 0;
-    let r = Math.imul(t ^ (t >>> 15), 1 | t);
-    r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
-    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function periodStart(period, now) {
-  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  if (period === "week") d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-  if (period === "month") d.setDate(1);
-  if (period === "year") d.setMonth(0, 1);
-  return d;
-}
-
-// ~6 kWp solar + small battery home, in the same shape `inkview/energy_summary` returns.
-function simulateSummary(period, now = new Date()) {
-  const start = periodStart(period, now);
-  const totals = { solar: 0, grid_import: 0, grid_export: 0, battery_out: 0, battery_in: 0, used: 0 };
-
-  for (let d = new Date(start); d <= now; d.setDate(d.getDate() + 1)) {
-    const rand = seeded(d.getFullYear() * 1000 + d.getMonth() * 40 + d.getDate());
-    const yearDay = Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 864e5);
-    const summer = 0.5 + 0.5 * Math.cos((2 * Math.PI * (yearDay - 172)) / 365);
-    let solar = (4 + 24 * summer) * (0.55 + 0.5 * rand());
-    let used = (11 + 7 * (1 - summer)) * (0.85 + 0.3 * rand());
-
-    const isToday = d.toDateString() === now.toDateString();
-    if (isToday) {
-      const hour = now.getHours() + now.getMinutes() / 60;
-      const sun = Math.min(1, Math.max(0, (hour - 6) / 15));
-      solar *= (1 - Math.cos(Math.PI * sun)) / 2; // daylight curve, 06:00–21:00
-      used *= Math.min(1, 0.05 + hour / 24);
-    }
-
-    // Solar → daytime use → 5 kWh battery → export; battery never covers all of the night.
-    const direct = Math.min(solar, used * 0.45);
-    const surplus = solar - direct;
-    const charge = Math.min(surplus, 5);
-    const discharge = Math.min(charge * 0.92, (used - direct) * 0.8);
-    totals.solar += solar;
-    totals.battery_in += charge;
-    totals.grid_export += surplus - charge;
-    totals.battery_out += discharge;
-    totals.grid_import += used - direct - discharge;
-    totals.used += used;
-  }
-
-  const r = (v) => Math.round(v * 1000) / 1000;
-  const source = (id, name, kwh) => ({ id, name, kwh: r(kwh) });
-  const group = (key, rows) => ({ key, kwh: r(rows.reduce((a, s) => a + s.kwh, 0)), sources: rows });
-  return {
-    period,
-    start: start.toISOString(),
-    end: now.toISOString(),
-    hidden: 0,
-    source: "energy_dashboard",
-    simulated: true,
-    groups: [
-      group("solar", [
-        source("sim.solar_south", "South roof array", totals.solar * 0.62),
-        source("sim.solar_west", "West roof array", totals.solar * 0.38),
-      ]),
-      group("grid_import", [source("sim.grid_in", "Grid meter, import", totals.grid_import)]),
-      group("grid_export", [source("sim.grid_out", "Grid meter, export", totals.grid_export)]),
-      group("battery_out", [source("sim.bat_out", "Home battery, discharge", totals.battery_out)]),
-      group("battery_in", [source("sim.bat_in", "Home battery, charge", totals.battery_in)]),
-    ],
-    consumption_kwh: r(totals.used),
-    devices: [
-      source("sim.heat_pump", "Heat pump", totals.used * 0.27),
-      source("sim.ev", "EV charger", totals.used * 0.18),
-      source("sim.laundry", "Washer and dryer", totals.used * 0.06),
-    ],
-    meters: [],
-  };
+function fmtKwh(v, lang) {
+  if (typeof v !== "number" || !Number.isFinite(v)) return "—";
+  return v.toLocaleString(lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 class InkViewPanel extends HTMLElement {
@@ -140,13 +50,6 @@ class InkViewPanel extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._hass = null;
     this._rendered = false;
-    this._period = storage.get("localStorage", "inkview.period") || "today";
-    if (!PERIODS.some((p) => p.key === this._period)) this._period = "today";
-    this._simulate = false;
-    this._summary = null;
-    this._summaryError = null;
-    this._loading = false;
-    this._fetchedAt = null;
     this._creds = null;
     this._credsError = null;
     this._dialogOpener = null;
@@ -157,13 +60,12 @@ class InkViewPanel extends HTMLElement {
     this._hass = hass;
     if (first) {
       this._renderShell();
-      this._loadSummary();
       this._startTimer();
     }
     const menu = this.shadowRoot.querySelector("ha-menu-button");
     if (menu) menu.hass = hass;
-    this.classList.toggle("dark", !!hass?.themes?.darkMode);
     this._fetchCredentials();
+    this._renderEnergy();
     this._renderStatus();
   }
   get hass() { return this._hass; }
@@ -188,10 +90,8 @@ class InkViewPanel extends HTMLElement {
 
   _startTimer() {
     if (this._timer) return;
-    this._timer = setInterval(() => {
-      this._loadSummary();
-      this._fetchCredentials(true);
-    }, REFRESH_MS);
+    // Keeps the link-expiry pill current; the energy total arrives with `hass`.
+    this._timer = setInterval(() => this._fetchCredentials(true), REFRESH_MS);
   }
 
   _lang() {
@@ -199,38 +99,11 @@ class InkViewPanel extends HTMLElement {
   }
 
   _kwh(v) {
-    if (typeof v !== "number" || !Number.isFinite(v)) return "—";
-    const abs = Math.abs(v);
-    const digits = abs >= 1000 ? 0 : abs >= 100 ? 1 : abs >= 10 ? 1 : 2;
-    return v.toLocaleString(this._lang(), { minimumFractionDigits: digits, maximumFractionDigits: digits });
-  }
-
-  async _loadSummary() {
-    if (!this._hass?.connection) return;
-    this._loading = true;
-    this._renderStatus();
-    const period = this._period;
-    try {
-      const res = await this._hass.connection.sendMessagePromise({ type: "inkview/energy_summary", period });
-      if (period !== this._period) return; // superseded by a newer request
-      this._summary = res;
-      this._summaryError = null;
-      this._fetchedAt = Date.now();
-    } catch (err) {
-      if (period !== this._period) return;
-      this._summaryError = err?.message || err?.code || "unknown error";
-    }
-    this._loading = false;
-    this._renderEnergy();
-    this._renderStatus();
-  }
-
-  _data() {
-    return this._simulate ? simulateSummary(this._period) : this._summary;
+    return fmtKwh(v, this._lang());
   }
 
   _fetchCredentials(force = false) {
-    // Backend is require_admin; skip for non-admins so the card stays hidden instead of erroring.
+    // Backend is require_admin; skip for non-admins so the connect section stays hidden instead of erroring.
     if (!this._hass?.user?.is_admin || !this._hass?.connection) return;
     if (this._credsFetched && !force) return;
     this._credsFetched = true; // failures retry on the refresh timer
@@ -238,6 +111,8 @@ class InkViewPanel extends HTMLElement {
       .sendMessagePromise({ type: "inkview/credentials" })
       .then((res) => {
         this._creds = Array.isArray(res?.sessions) ? res.sessions : [];
+        this._haUrl = typeof res?.ha_url === "string" ? res.ha_url : null;
+        this._update = res?.update_required || null;
         this._credsError = null;
         this._renderCredentials();
         this._renderStatus();
@@ -266,37 +141,33 @@ class InkViewPanel extends HTMLElement {
             <text x="80" y="44" font-family="inherit" font-size="34" font-weight="650" letter-spacing="-0.5" fill="currentColor">InkView</text>
           </svg>
           <div class="top-actions">
-            <button class="switch" id="simulate" role="switch" aria-checked="false">
-              <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-              <span>Simulate data</span>
-            </button>
             <button class="icon-btn" id="refresh" title="Refresh now" aria-label="Refresh now">
               <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M17.65 6.35A8 8 0 1 0 19.73 14h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35Z"/></svg>
             </button>
           </div>
         </header>
 
-        <div class="sim-banner" id="sim-banner" hidden>
-          <span><strong>Simulated data.</strong> Nothing below comes from your home, and your InkView display isn't affected.</span>
-          <button class="text-btn" id="sim-stop">Show real data</button>
-        </div>
+        <div class="update-banner" id="update-banner" role="alert" hidden></div>
 
-        <nav class="periods" id="periods" aria-label="Period">
-          ${PERIODS.map((p) => `<button data-period="${p.key}" aria-pressed="${p.key === this._period}">${p.label}</button>`).join("")}
-        </nav>
+        <div class="banner" id="banner" hidden></div>
 
-        <figure class="device">
-          <div class="bezel">
-            <div class="paper" id="paper" aria-live="polite"></div>
+        <section class="total" id="total" aria-live="polite">
+          <div class="total-label">Total energy</div>
+          <div class="total-value">
+            <span class="total-number" id="total-number">—</span>
+            <span class="total-unit">kWh</span>
           </div>
-          <figcaption id="caption">What InkView can show on its screen.</figcaption>
-        </figure>
+          <div class="total-foot" id="total-foot">No data yet</div>
+        </section>
 
-        <section class="section" id="breakdown"></section>
+        <section class="section" id="breakdown">
+          <h2>Contributing sensors <span class="count" id="contrib-count"></span></h2>
+          <ul class="sources" id="sources"></ul>
+        </section>
 
         <section class="section" id="connect" hidden>
-          <h2>Connect InkView</h2>
-          <p class="lede">Paste these into the InkView app to link this Home Assistant.</p>
+          <h2 id="connect-title">Connect InkView</h2>
+          <div id="connect-intro"></div>
           <div id="creds"></div>
         </section>
 
@@ -318,19 +189,6 @@ class InkViewPanel extends HTMLElement {
 
     $("refresh").addEventListener("click", () => {
       this._hass?.callService("inkview", "refresh", {}).catch(() => {});
-      this._loadSummary();
-    });
-    $("simulate").addEventListener("click", (e) => this._confirmSimulate(e.currentTarget));
-    $("sim-stop").addEventListener("click", (e) => this._confirmSimulate(e.currentTarget));
-    $("periods").addEventListener("click", (e) => {
-      const btn = e.target.closest("button[data-period]");
-      if (!btn || btn.dataset.period === this._period) return;
-      this._period = btn.dataset.period;
-      storage.set("localStorage", "inkview.period", this._period);
-      this._summary = null;
-      this._summaryError = null;
-      this._renderEnergy();
-      this._loadSummary();
     });
     $("link-pill").addEventListener("click", (e) => this._openLinkDialog(false, e.currentTarget));
     $("scrim").addEventListener("click", (e) => { if (e.target.id === "scrim") this._closeDialog(); });
@@ -343,145 +201,45 @@ class InkViewPanel extends HTMLElement {
   _renderEnergy() {
     if (!this._rendered) return;
     const $ = (id) => this.shadowRoot.getElementById(id);
-    this.shadowRoot.querySelectorAll("#periods button").forEach((b) =>
-      b.setAttribute("aria-pressed", String(b.dataset.period === this._period)));
-    $("simulate").setAttribute("aria-checked", String(this._simulate));
-    $("sim-banner").hidden = !this._simulate;
-    $("paper").classList.toggle("simulated", this._simulate);
-
-    const data = this._data();
-    $("paper").innerHTML = this._paperHtml(data);
-    $("breakdown").innerHTML = this._breakdownHtml(data);
-  }
-
-  _periodTitle() {
-    const now = new Date();
-    const lang = this._lang();
-    if (this._period === "today") return now.toLocaleDateString(lang, { weekday: "long", day: "numeric", month: "long" });
-    if (this._period === "week") return `Week of ${periodStart("week", now).toLocaleDateString(lang, { day: "numeric", month: "short" })}`;
-    if (this._period === "month") return now.toLocaleDateString(lang, { month: "long", year: "numeric" });
-    return String(now.getFullYear());
-  }
-
-  _paperHtml(data) {
-    const date = `<span class="ink-date">${esc(this._periodTitle())}</span>`;
-    if (!data) {
-      const msg = this._summaryError ? "Couldn't load energy data" : "Reading your meters…";
-      return `<div class="ink-head"><span class="ink-label">${msg}</span>${date}</div>`;
-    }
-
-    const groups = Object.fromEntries((data.groups || []).map((g) => [g.key, g]));
-    const tiles = [];
-    let hero = null;
-
-    if (data.source === "energy_dashboard") {
-      if (typeof data.consumption_kwh === "number") hero = { label: "Home used", kwh: data.consumption_kwh };
-      for (const key of Object.keys(GROUPS)) {
-        const g = groups[key];
-        if (!g) continue;
-        if (!hero) { hero = { label: GROUPS[key].label, kwh: g.kwh }; continue; }
-        tiles.push({ label: GROUPS[key].short, kwh: g.kwh });
-      }
-    } else {
-      const meters = [...(data.meters || [])].sort((a, b) => (b.kwh ?? -1) - (a.kwh ?? -1));
-      if (meters.length) hero = { label: meters[0].name, kwh: meters[0].kwh };
-      meters.slice(1, 5).forEach((m) => tiles.push({ label: m.name, kwh: m.kwh }));
-    }
-
-    if (!hero) {
-      return `
-        <div class="ink-head"><span class="ink-label">Nothing to show yet</span>${date}</div>
-        <p class="ink-note">InkView can't read any energy meters. Pick some in the integration options.</p>`;
-    }
-
-    const imp = groups.grid_import?.kwh;
-    const used = data.consumption_kwh;
-    let selfUse = "";
-    if (typeof used === "number" && used > 0 && typeof imp === "number") {
-      const pct = Math.max(0, Math.min(100, Math.round((1 - imp / used) * 100)));
-      selfUse = `
-        <div class="ink-self">
-          <span>Self-sufficiency</span>
-          <span class="dither" role="img" aria-label="${pct} percent"><span style="width:${pct}%"></span></span>
-          <span class="ink-pct">${pct}%</span>
-        </div>`;
-    }
-
-    return `
-      <div class="ink-head"><span class="ink-label">${esc(hero.label)}</span>${date}</div>
-      <div class="ink-hero"><span class="ink-num">${this._kwh(hero.kwh)}</span><span class="ink-unit">kWh</span></div>
-      ${tiles.length ? `<dl class="ink-tiles">${tiles.map((t) => `
-        <div><dt>${esc(t.label)}</dt><dd>${typeof t.kwh === "number" ? `${this._kwh(t.kwh)} <small>kWh</small>` : `<small>No data</small>`}</dd></div>`).join("")}
-      </dl>` : ""}
-      ${selfUse}
-      ${data.simulated ? `<span class="stamp" aria-hidden="true">Sample</span>` : ""}`;
-  }
-
-  _breakdownHtml(data) {
-    if (this._summaryError && !this._simulate) {
-      return `
-        <h2>Energy</h2>
-        <p class="notice error">Couldn't load energy data (${esc(this._summaryError)}). Check that the Recorder integration is running, then refresh.</p>`;
-    }
-    if (!data) return "";
-
+    const st = this._hass?.states[TOTAL_ENTITY] || null;
+    const value = st ? Number.parseFloat(st.state) : NaN;
+    const count = Number(st?.attributes?.sensor_count ?? 0);
+    const computedAt = Date.parse(st?.attributes?.computed_at ?? "");
     const optionsLink = `<a href="/config/integrations/integration/inkview">InkView options</a>`;
-    const notes = [];
-    if (data.hidden > 0) {
-      notes.push(`${data.hidden} meter${data.hidden === 1 ? "" : "s"} from your Energy dashboard ${data.hidden === 1 ? "isn't" : "aren't"} shared with InkView, so home use can't be worked out. Share ${data.hidden === 1 ? "it" : "them"} in ${optionsLink}.`);
-    }
-    if (data.source === "sensors") {
-      notes.push(`Set up the <a href="/config/energy">Energy dashboard</a> to see solar, grid and home use separately.`);
+
+    $("total-number").textContent = Number.isFinite(value) ? this._kwh(value) : "—";
+
+    const banner = $("banner");
+    banner.hidden = !!st && count > 0;
+    if (!st) {
+      banner.className = "banner notice";
+      banner.textContent = "Waiting for the first reading. The total appears a few seconds after setup.";
+    } else if (count === 0) {
+      banner.className = "banner notice";
+      banner.innerHTML = `<strong>No energy sensors selected.</strong> Pick at least one Wh or kWh sensor in ${optionsLink} to fill in the total.`;
     }
 
-    const row = (s, color, max) => {
-      const pct = typeof s.kwh === "number" && max > 0 ? Math.max(2, (Math.abs(s.kwh) / max) * 100) : 0;
+    const sensors = `${count} sensor${count === 1 ? "" : "s"}`;
+    $("total-foot").textContent = Number.isFinite(computedAt)
+      ? `Updated ${this._ago(computedAt)} · ${sensors}`
+      : count ? sensors : "No data yet";
+
+    const rows = Array.isArray(st?.attributes?.contributing_sensors) ? st.attributes.contributing_sensors : [];
+    $("contrib-count").textContent = rows.length ? String(rows.length) : "";
+    if (!rows.length) {
+      $("sources").innerHTML = `<li class="empty">Nothing added up yet.</li>`;
+      return;
+    }
+    const max = Math.max(0.0001, ...rows.map((r) => Math.abs(Number(r.kwh) || 0)));
+    $("sources").innerHTML = rows.map((r) => {
+      const kwh = Number(r.kwh) || 0;
       return `
         <li>
-          <span class="row-name" title="${esc(s.id)}">${esc(s.name)}</span>
-          <span class="row-val">${typeof s.kwh === "number" ? `${this._kwh(s.kwh)} kWh` : `<span class="muted" title="No statistics recorded for this period">No data</span>`}</span>
-          <span class="bar"><span style="width:${pct}%;background:${color}"></span></span>
+          <span class="row-name" title="${esc(r.entity_id)}">${esc(r.name || r.entity_id)}</span>
+          <span class="row-val">${this._kwh(kwh)} kWh</span>
+          <span class="bar"><span style="width:${(Math.abs(kwh) / max) * 100}%"></span></span>
         </li>`;
-    };
-
-    const blocks = [];
-    const all = [
-      ...(data.groups || []).flatMap((g) => g.sources),
-      ...(data.devices || []),
-      ...(data.meters || []),
-    ];
-    const max = Math.max(0, ...all.map((s) => Math.abs(s.kwh ?? 0)));
-
-    for (const g of data.groups || []) {
-      const meta = GROUPS[g.key];
-      if (!meta) continue;
-      blocks.push(`
-        <div class="group">
-          <h3><span class="swatch" style="background:${meta.color}"></span>${meta.label}<span class="group-total">${this._kwh(g.kwh)} kWh</span></h3>
-          <ul>${g.sources.map((s) => row(s, meta.color, max)).join("")}</ul>
-        </div>`);
-    }
-    if ((data.devices || []).length) {
-      blocks.push(`
-        <div class="group">
-          <h3><span class="swatch" style="background:var(--iv-muted)"></span>Devices</h3>
-          <ul>${data.devices.map((s) => row(s, "var(--iv-muted)", max)).join("")}</ul>
-        </div>`);
-    }
-    if ((data.meters || []).length) {
-      blocks.push(`
-        <div class="group">
-          <ul>${data.meters.map((s) => row(s, "var(--iv-accent)", max)).join("")}</ul>
-        </div>`);
-    }
-    if (!blocks.length && !notes.length) {
-      notes.push(`No energy meters are shared with InkView. Pick sensors that measure energy in ${optionsLink}.`);
-    }
-
-    return `
-      <h2>Where the numbers come from</h2>
-      ${notes.map((n) => `<p class="notice">${n}</p>`).join("")}
-      ${blocks.join("")}`;
+    }).join("");
   }
 
   _linkInfo() {
@@ -499,6 +257,18 @@ class InkViewPanel extends HTMLElement {
     $("conn-dot").className = "dot " + (!conn ? "" : conn.state === "on" ? "on" : "off");
     $("conn-label").textContent = !conn ? "InkView" : conn.state === "on" ? "InkView connected" : "InkView not connected";
 
+    const onboarding = conn?.state !== "on";
+    if (onboarding !== this._onboarding) {
+      this._onboarding = onboarding;
+      this._renderCredentials();
+    }
+
+    const update = this._update;
+    $("update-banner").hidden = !update;
+    if (update) {
+      $("update-banner").innerHTML = `<strong>Update the InkView integration.</strong> InkView needs version ${esc(update.min_version)} or newer (you have ${esc(update.version)}), so your screen has stopped updating. Update it in HACS, then restart Home Assistant.`;
+    }
+
     const link = this._linkInfo();
     const pill = $("link-pill");
     pill.hidden = !link;
@@ -508,13 +278,6 @@ class InkViewPanel extends HTMLElement {
       pill.className = "pill" + (link.remaining <= 0 ? " bad" : link.remaining <= WARN_SECONDS ? " warn" : "");
       pill.title = `Expires ${new Date(link.link_expires_at * 1000).toLocaleString(this._lang())}. Click to manage.`;
     }
-
-    let caption;
-    if (this._simulate) caption = "Sample figures for previewing the screen.";
-    else if (this._loading && !this._summary) caption = "Loading…";
-    else if (this._fetchedAt) caption = `Energy used and produced ${PERIODS.find((p) => p.key === this._period).label.toLowerCase()}, from Home Assistant's statistics. Updated ${this._ago(this._fetchedAt)}.`;
-    else caption = "What InkView can show on its screen.";
-    $("caption").textContent = caption;
   }
 
   _ago(ms) {
@@ -535,6 +298,22 @@ class InkViewPanel extends HTMLElement {
     }
     const sessions = this._creds || [];
     card.hidden = !sessions.length;
+
+    // Until InkView checks in, the next step goes first; afterwards it moves below the energy figures.
+    const onboarding = !!this._onboarding;
+    const page = this.shadowRoot.querySelector(".page");
+    const anchor = this.shadowRoot.getElementById(onboarding ? "total" : "breakdown");
+    page.insertBefore(card, onboarding ? anchor : anchor.nextSibling);
+    card.classList.toggle("onboarding", onboarding);
+    this.shadowRoot.getElementById("connect-title").textContent = onboarding ? "Connect your InkView" : "Connect InkView";
+    this.shadowRoot.getElementById("connect-intro").innerHTML = onboarding
+      ? `<ol class="steps">
+          <li>Open the InkView app and add <strong>Home Assistant</strong>.</li>
+          <li>Copy the three values below into it.</li>
+          <li>That's it. This page shows <strong>InkView connected</strong> at the bottom once InkView checks in, within a few minutes.</li>
+        </ol>`
+      : `<p class="lede">In the InkView app, choose Home Assistant and paste these in. You can come back here any time.</p>`;
+
     host.innerHTML = sessions.map((s, i) => `
       <div class="cred-block">
         ${sessions.length > 1 ? `<h3>${esc(s.title || "InkView")}</h3>` : ""}
@@ -546,7 +325,16 @@ class InkViewPanel extends HTMLElement {
   _credFieldsHtml(s, idPrefix) {
     const instance = esc(s.instance_id || "");
     const secret = esc(s.secret || "");
+    const url = esc(this._haUrl || "");
     return `
+      ${url ? `
+      <div class="field">
+        <label for="${idPrefix}-url">Home Assistant URL</label>
+        <div class="field-row">
+          <code class="value" id="${idPrefix}-url">${url}</code>
+          <button class="btn" data-copy="${url}">Copy</button>
+        </div>
+      </div>` : ""}
       <div class="field">
         <label for="${idPrefix}-id">Instance ID</label>
         <div class="field-row">
@@ -660,35 +448,6 @@ class InkViewPanel extends HTMLElement {
     this._dialogOpener = null;
   }
 
-  _confirmSimulate(opener) {
-    const turningOn = !this._simulate;
-    const apply = () => {
-      this._simulate = turningOn;
-      this._renderEnergy();
-      this._renderStatus();
-    };
-    this._openDialog(
-      turningOn
-        ? {
-            title: "Show simulated data?",
-            body: "<p>This panel switches to generated sample figures so you can preview the screen. Your InkView display, sensors and Home Assistant history keep using real data.</p>",
-            actions: [
-              { label: "Show simulated data", kind: "primary", run: apply },
-              { label: "Cancel", kind: "text" },
-            ],
-          }
-        : {
-            title: "Go back to real data?",
-            body: "<p>This panel shows your home's real energy figures again.</p>",
-            actions: [
-              { label: "Show real data", kind: "primary", run: apply },
-              { label: "Cancel", kind: "text" },
-            ],
-          },
-      opener,
-    );
-  }
-
   _maybeWarnAboutLink() {
     const link = this._linkInfo();
     if (!link || link.remaining > WARN_SECONDS) return;
@@ -787,13 +546,6 @@ const STYLES = `
     --iv-bad: var(--error-color, #db4437);
     --iv-good: var(--success-color, #43a047);
 
-    /* E-ink screen: same in both themes, it's a physical object. */
-    --iv-paper: #e2e2dc;
-    --iv-ink: #262624;
-    --iv-ink-soft: #62625d;
-    --iv-bezel: #2f3135;
-    --iv-ink-font: Charter, "Bitstream Charter", "Sitka Text", Cambria, Georgia, serif;
-
     display: block;
     min-height: 100%;
     background: var(--iv-bg);
@@ -816,101 +568,27 @@ const STYLES = `
   .brand { height: 26px; width: auto; color: var(--iv-text); }
   .top-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
 
-  .switch {
-    display: inline-flex; align-items: center; gap: 10px;
-    background: none; border: 0; padding: 8px 10px; border-radius: 8px;
-    cursor: pointer; font-size: 14px; color: var(--iv-text);
-  }
-  .switch:hover { background: color-mix(in srgb, var(--iv-text) 6%, transparent); }
-  .switch-track {
-    position: relative; width: 34px; height: 20px; border-radius: 10px;
-    background: color-mix(in srgb, var(--iv-text) 22%, transparent);
-    transition: background 0.15s ease;
-  }
-  .switch-thumb {
-    position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
-    background: var(--iv-surface); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
-    transition: transform 0.15s ease;
-  }
-  .switch[aria-checked="true"] .switch-track { background: var(--iv-warn); }
-  .switch[aria-checked="true"] .switch-thumb { transform: translateX(14px); }
-  :host(.narrow) .switch span:last-child { font-size: 13px; }
-
   .icon-btn {
     display: inline-grid; place-items: center; width: 40px; height: 40px;
     border-radius: 50%; border: 0; background: none; cursor: pointer; color: var(--iv-muted);
   }
   .icon-btn:hover { background: color-mix(in srgb, var(--iv-text) 6%, transparent); color: var(--iv-text); }
 
-  .sim-banner {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  .update-banner {
     margin: 8px 0 4px; padding: 10px 14px; border-radius: 10px; font-size: 14px; line-height: 1.45;
-    background: color-mix(in srgb, var(--iv-warn) 16%, var(--iv-surface));
-    border: 1px solid color-mix(in srgb, var(--iv-warn) 45%, transparent);
+    background: color-mix(in srgb, var(--iv-bad) 12%, var(--iv-surface));
+    border: 1px solid color-mix(in srgb, var(--iv-bad) 45%, transparent);
   }
-  .text-btn { background: none; border: 0; padding: 4px 2px; cursor: pointer; color: var(--iv-text); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
-
-  .periods { display: flex; gap: 4px; margin: 16px 0 14px; overflow-x: auto; scrollbar-width: none; }
-  .periods button {
-    flex: 0 0 auto; border: 1px solid transparent; background: none; cursor: pointer;
-    padding: 7px 14px; border-radius: 999px; font-size: 14px; color: var(--iv-muted);
+  .total {
+    margin: 16px 0 32px; padding: 22px 24px; border-radius: 16px;
+    background: var(--iv-surface); border: 1px solid var(--iv-line);
   }
-  .periods button:hover { color: var(--iv-text); }
-  .periods button[aria-pressed="true"] {
-    color: var(--iv-text); font-weight: 600;
-    background: var(--iv-surface); border-color: var(--iv-line);
-  }
-
-  .device { margin: 0 0 32px; }
-  .bezel {
-    background: var(--iv-bezel); border-radius: 22px; padding: 16px;
-    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 12px 28px -18px rgba(0, 0, 0, 0.55);
-  }
-  :host(.narrow) .bezel { border-radius: 16px; padding: 10px; }
-  .paper {
-    position: relative; overflow: hidden;
-    min-height: 240px; padding: 26px 30px 24px; border-radius: 4px;
-    background: var(--iv-paper); color: var(--iv-ink);
-    font-family: var(--iv-ink-font);
-    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08), inset 0 2px 6px rgba(0, 0, 0, 0.12);
-  }
-  :host(.narrow) .paper { padding: 18px 18px 16px; min-height: 200px; }
-  /* E-ink reflects ambient light; in a dark UI it reads as a dimmer sheet. */
-  :host(.dark) .paper { --iv-paper: #c9c9c3; }
-  .paper.simulated {
-    background:
-      repeating-linear-gradient(-45deg, transparent 0 14px, rgba(0, 0, 0, 0.035) 14px 15px),
-      var(--iv-paper);
-  }
-  figcaption { margin-top: 10px; font-size: 13px; color: var(--iv-muted); line-height: 1.45; }
-
-  .ink-head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; flex-wrap: wrap; }
-  .ink-label { font-size: 19px; }
-  .ink-date { font-size: 15px; color: var(--iv-ink-soft); font-style: italic; }
-  .ink-hero { display: flex; align-items: baseline; gap: 10px; margin: 6px 0 18px; }
-  .ink-num { font-size: clamp(56px, 11vw, 92px); line-height: 1; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: lining-nums tabular-nums; }
-  .ink-unit { font-size: 22px; color: var(--iv-ink-soft); }
-  .ink-tiles {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 14px 20px;
-    margin: 0; padding-top: 14px; border-top: 2px solid var(--iv-ink);
-  }
-  .ink-tiles dt { font-size: 14px; color: var(--iv-ink-soft); }
-  .ink-tiles dd { margin: 2px 0 0; font-size: 26px; font-weight: 700; font-variant-numeric: lining-nums tabular-nums; }
-  .ink-tiles small { font-size: 14px; font-weight: 400; color: var(--iv-ink-soft); }
-  .ink-self { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; margin-top: 18px; font-size: 15px; }
-  .ink-pct { font-weight: 700; font-variant-numeric: tabular-nums; }
-  /* A dithered bar, the way an e-ink panel draws grey. */
-  .dither { position: relative; height: 12px; border: 1.5px solid var(--iv-ink); }
-  .dither span {
-    position: absolute; inset: 0 auto 0 0;
-    background: repeating-conic-gradient(var(--iv-ink) 0 25%, transparent 0 50%) 0 0 / 3px 3px;
-  }
-  .ink-note { font-size: 17px; line-height: 1.5; max-width: 46ch; margin: 14px 0 0; }
-  .stamp {
-    position: absolute; right: 30px; top: 74px; transform: rotate(-6deg);
-    border: 2px solid var(--iv-ink); padding: 2px 10px; border-radius: 4px;
-    font-size: 15px; font-weight: 700; letter-spacing: 0.04em; opacity: 0.7;
-  }
+  .total-label { font-size: 14px; color: var(--iv-muted); margin-bottom: 6px; }
+  .total-value { display: flex; align-items: baseline; gap: 8px; }
+  .total-number { font-size: 48px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .total-unit { font-size: 18px; color: var(--iv-muted); }
+  .total-foot { margin-top: 8px; font-size: 13px; color: var(--iv-muted); }
+  :host(.narrow) .total-number { font-size: 38px; }
 
   .section { margin-bottom: 32px; }
   .section h2, .dialog h2 { margin: 0 0 12px; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
@@ -919,20 +597,21 @@ const STYLES = `
     margin: 0 0 14px; padding: 10px 14px; border-radius: 10px; font-size: 14px; line-height: 1.5;
     background: color-mix(in srgb, var(--iv-accent) 9%, var(--iv-surface));
   }
-  .notice.error { background: color-mix(in srgb, var(--iv-bad) 10%, var(--iv-surface)); }
-  .group { padding: 14px 0; border-top: 1px solid var(--iv-line); }
-  .group:first-of-type { border-top: 0; }
-  .group h3 { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; font-size: 15px; font-weight: 600; }
-  .swatch { width: 10px; height: 10px; border-radius: 3px; flex: 0 0 auto; }
-  .group-total { margin-left: auto; font-variant-numeric: tabular-nums; }
-  .group ul { list-style: none; margin: 0; padding: 0 0 0 20px; display: grid; gap: 10px; }
-  .group li { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: 14px; }
+  .banner.notice { margin: 8px 0 0; }
+  .count { margin-left: 6px; font-size: 14px; font-weight: 400; color: var(--iv-muted); }
+  .sources { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .sources li { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: 14px; }
+  .sources .empty { display: block; color: var(--iv-muted); }
   .row-name { color: var(--iv-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row-val { font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .muted { color: var(--iv-muted); }
   .bar { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--iv-text) 7%, transparent); overflow: hidden; }
-  .bar span { display: block; height: 100%; border-radius: 2px; }
+  .bar span { display: block; height: 100%; border-radius: 2px; background: var(--iv-accent); transition: width 0.4s ease; }
 
+  #connect.onboarding {
+    padding: 20px 22px 22px; border-radius: 16px;
+    background: var(--iv-surface); border: 1px solid color-mix(in srgb, var(--iv-accent) 45%, var(--iv-line));
+  }
+  .steps { margin: 0 0 18px; padding-left: 22px; display: grid; gap: 6px; font-size: 14.5px; line-height: 1.5; }
   .cred-block { display: grid; gap: 14px; }
   .cred-block + .cred-block { margin-top: 20px; }
   .cred-block h3, .dlg-body h3 { margin: 0; font-size: 15px; font-weight: 600; }
@@ -989,15 +668,17 @@ const STYLES = `
 
   @media (prefers-reduced-motion: reduce) {
     .dialog { animation: none; }
-    .switch-track, .switch-thumb { transition: none; }
+    .bar span { transition: none; }
   }
   @media (max-width: 520px) {
     .top { flex-wrap: wrap; }
-    .ink-tiles { grid-template-columns: repeat(2, 1fr); }
     .dlg-actions { flex-direction: column-reverse; align-items: stretch; }
   }
 `;
 
-if (!customElements.get("inkview-panel")) {
-  customElements.define("inkview-panel", InkViewPanel);
+// Element named per build (mirrors panel.py), so an open tab picks up a new version.
+const BUILD = (new URL(import.meta.url).searchParams.get("v") || "dev").toLowerCase().replace(/[^a-z0-9]/g, "-");
+const PANEL_ELEMENT = `inkview-panel-${BUILD}`;
+if (!customElements.get(PANEL_ELEMENT)) {
+  customElements.define(PANEL_ELEMENT, InkViewPanel);
 }

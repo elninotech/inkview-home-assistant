@@ -6,6 +6,9 @@ Usage:
       --instance-id <hex> --secret <64 hex chars> | tail -1)
   curl -H "Authorization: Bearer $TOKEN" https://ha:8123/api/inkview/v1/states/sensor.solar
 
+Pretend to be an InkView server that needs a newer integration (expect HTTP 426):
+  python tools/sign_request.py ... --min-version 99.0.0
+
 Self-signed certs: trust them or set SSL_CERT_FILE. No --insecure flag by design (MITM risk).
 """
 from __future__ import annotations
@@ -33,6 +36,10 @@ def main() -> int:
     ap.add_argument("--base-url", required=True, help="e.g. https://your-ha-host:8123")
     ap.add_argument("--instance-id", required=True, help="hex string from the config entry")
     ap.add_argument("--secret", required=True, help="64 hex chars")
+    ap.add_argument(
+        "--min-version",
+        help="send X-InkView-Min-Version, as the InkView server does (e.g. 1.2.0)",
+    )
     args = ap.parse_args()
 
     try:
@@ -56,10 +63,13 @@ def main() -> int:
         "sig": sig,
     }
     body = json.dumps(payload).encode()
+    headers = {"Content-Type": "application/json"}
+    if args.min_version:
+        headers["X-InkView-Min-Version"] = args.min_version
     req = urllib.request.Request(
         f"{args.base_url.rstrip('/')}/api/inkview/v1/auth/token",
         data=body,
-        headers={"Content-Type": "application/json"},
+        headers=headers,
         method="POST",
     )
     try:

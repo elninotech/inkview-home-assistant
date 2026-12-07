@@ -12,7 +12,6 @@ from homeassistant.components.binary_sensor import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_track_time_interval
 from datetime import timedelta
@@ -24,18 +23,8 @@ from .const import (
     DATA_SESSIONS,
     DOMAIN,
     TOKEN_SCOPE,
-    VERSION,
 )
-
-
-def _device_info(entry: ConfigEntry) -> DeviceInfo:
-    return DeviceInfo(
-        identifiers={(DOMAIN, entry.entry_id)},
-        name=entry.title or "InkView",
-        manufacturer="InkView",
-        model="HA Integration",
-        sw_version=VERSION,
-    )
+from .device import device_info
 
 
 def _iso(ts: float | None) -> str | None:
@@ -63,7 +52,7 @@ class InkViewConnectedSensor(BinarySensorEntity):
         self._entry = entry
         self._instance_id = entry.data[CONF_INSTANCE_ID]
         self._attr_unique_id = f"{entry.entry_id}_connected"
-        self._attr_device_info = _device_info(entry)
+        self._attr_device_info = device_info(entry)
         self._snapshot: dict = {}
         self._link_expires_at: float | None = None
 

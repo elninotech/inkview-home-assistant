@@ -1,7 +1,4 @@
-"""GET /api/inkview/v1/states
-→ {"sensors": [{entity_id, state, unit, friendly_name, last_updated}], "count": N}
-
-Same filter and allowlist as GET /states/{entity_id}, so it never exposes more."""
+"""GET /api/inkview/v1/states: renderable sensors, same allowlist as /states/{entity_id}."""
 from __future__ import annotations
 
 import logging

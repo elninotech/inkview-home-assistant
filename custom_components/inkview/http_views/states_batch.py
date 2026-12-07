@@ -1,7 +1,4 @@
-"""POST /api/inkview/v1/states/batch  {"entity_ids": [...]}
-→ {"states": {"sensor.a": {state, unit, ...}, "sensor.b": {error: ...}}}
-
-Per-entity errors are inlined."""
+"""POST /api/inkview/v1/states/batch {"entity_ids": [...]}; per-entity errors inline."""
 from __future__ import annotations
 
 import json

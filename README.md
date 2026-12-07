@@ -12,17 +12,18 @@ and InkView can never control or change anything in your home.
 
 - **Read-only access you control.** You pick which sensors InkView can see
   (all of them, or a short list), and you can change the list at any time.
-- **Energy at a glance.** The InkView sidebar panel shows how much energy
-  your home used, produced, imported and exported today, this week, this
-  month or this year. It reads the same statistics as Home Assistant's
-  Energy dashboard and follows how you've set that dashboard up.
 - **Energy total.** `sensor.inkview_total_energy` adds up the energy meters
-  InkView can read, in kWh.
+  InkView can read, in kWh. The InkView page shows the total and each meter
+  that goes into it.
 - **Connection status.** `binary_sensor.inkview_connected` shows whether
   InkView has been in touch recently.
 - **A link that expires.** The link between Home Assistant and InkView lasts
   a year. Two weeks before it runs out, the panel and Settings → Repairs
   remind you to create a new link or extend the current one.
+- **Update reminders.** If InkView needs a newer version of this
+  integration, Settings → Repairs and the InkView page tell you, and InkView
+  stops reading your sensors until you update. Nothing is ever updated or
+  installed for you.
 - **Security controls.** Services to rotate the shared secret
   (`inkview.rotate_secret`), revoke every issued token
   (`inkview.revoke_all_tokens`), or extend the link by a year
@@ -43,21 +44,17 @@ folder, then restart Home Assistant.
 ## Setup
 
 1. Go to **Settings → Devices & services → Add integration → InkView**.
-2. Copy the shared secret that's filled in for you into your InkView
-   account, or paste in one that InkView gave you.
-3. Choose whether InkView can see all sensors or only the ones you pick.
+2. Choose what InkView can see: every sensor, the sensors in some rooms, or
+   sensors you pick one by one.
+3. Home Assistant shows the **Home Assistant URL**, **Instance ID** and
+   **Secret**. In the InkView app, choose Home Assistant and paste them in.
 
-To change the sensor list later, open the integration and click
+You can find these details again on the InkView page (in the sidebar, or at
+`/inkview`). To change what InkView can see, open the integration and click
 **Configure**.
 
-For the panel's solar, grid and home-use figures, set up the
-[Energy dashboard](https://www.home-assistant.io/docs/energy/) and share its
-meters with InkView. Without it, the panel lists the energy meters InkView
-can read.
-
-The panel's **Simulate data** switch fills it with sample figures so you can
-preview the screen. It only changes what that browser tab shows: your InkView
-display, sensors and history keep using real data.
+The InkView page works even if you hide it from the sidebar in the
+integration's options.
 
 ## Requirements
 

@@ -33,7 +33,7 @@ async def register_views(hass: HomeAssistant) -> None:
         )
     panel_dir = public_root / "panel"
     if panel_dir.is_dir():
-        # Cacheable: panel.py fingerprints the URL with ?v=<VERSION>.
+        # Cacheable: panel.py fingerprints the URL with a hash of the file.
         static_paths.append(
             StaticPathConfig(f"{URL_PREFIX}/panel", str(panel_dir), True)
         )

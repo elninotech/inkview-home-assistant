@@ -1,23 +1,19 @@
 """End-to-end: real config entry, panel WebSocket commands, real recorder."""
 import secrets
 import time
-from datetime import timedelta
 
 import pytest
-from homeassistant.components.recorder.statistics import async_import_statistics
-from homeassistant.components.frontend import DATA_PANELS, EVENT_PANELS_UPDATED
+from homeassistant.components.frontend import (
+    DATA_PANELS,
+    EVENT_PANELS_UPDATED,
+)
 from homeassistant.config_entries import ConfigEntryDisabler
-from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.setup import async_setup_component
-from homeassistant.util import dt as dt_util
+from custom_components.inkview.panel import frontend_url
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_capture_events,
-)
-from pytest_homeassistant_custom_component.components.recorder.common import (
-    async_wait_recording_done,
 )
 
 from custom_components.inkview.const import (
@@ -26,7 +22,9 @@ from custom_components.inkview.const import (
     CONF_INSTANCE_ID,
     CONF_LINK_EXPIRES_AT,
     CONF_SECRET,
+    CONF_SHOW_SIDEBAR_PANEL,
     DOMAIN,
+    PANEL_MODULE_URL,
     LINK_LIFETIME_SECONDS,
     PANEL_URL_PATH,
 )
@@ -72,6 +70,7 @@ async def test_pre_expiry_entry_gets_a_full_year(
     msg = await client.receive_json()
     assert msg["success"]
     assert msg["result"]["sessions"][0]["link_expires_at"] == expires_at
+    assert "ha_url" in msg["result"]
 
 
 async def test_extend_link_service(hass: HomeAssistant) -> None:
@@ -110,6 +109,30 @@ async def test_panel_survives_reload_but_not_disable(hass: HomeAssistant) -> Non
     assert PANEL_URL_PATH not in hass.data[DATA_PANELS]
 
 
+async def test_panel_stays_reachable_without_sidebar(hass: HomeAssistant) -> None:
+    entry = _entry(**{CONF_SHOW_SIDEBAR_PANEL: False})
+    await _setup(hass, entry)
+
+    panel = hass.data[DATA_PANELS][PANEL_URL_PATH]
+    assert panel.sidebar_title is None
+    assert panel.sidebar_icon is None
+
+    hass.config_entries.async_update_entry(
+        entry, options={CONF_SHOW_SIDEBAR_PANEL: True}
+    )
+    await hass.async_block_till_done()
+    assert hass.data[DATA_PANELS][PANEL_URL_PATH].sidebar_title == "InkView"
+
+
+async def test_panel_module_url_is_fingerprinted(hass: HomeAssistant) -> None:
+    await _setup(hass, _entry())
+    url = frontend_url(hass)
+    assert url.startswith(f"{PANEL_MODULE_URL}?v=")
+    assert hass.data[DATA_PANELS][PANEL_URL_PATH].config["_panel_custom"][
+        "module_url"
+    ] == url
+
+
 async def test_rotate_secret_starts_a_new_link(hass: HomeAssistant) -> None:
     entry = _entry(**{CONF_LINK_EXPIRES_AT: time.time() + 3600})
     await _setup(hass, entry)
@@ -133,58 +156,3 @@ async def test_revoke_all_tokens_bumps_key_version(hass: HomeAssistant) -> None:
 
     assert entry.data["key_version"] == 2
     assert hass.data[DOMAIN]["sessions"]["inst-setup"]["key_version"] == 2
-
-
-async def test_energy_summary_reads_real_statistics(
-    hass: HomeAssistant, hass_ws_client
-) -> None:
-    await async_setup_component(hass, "sensor", {})
-    entry = _entry(**{CONF_LINK_EXPIRES_AT: time.time() + 3600})
-    await _setup(hass, entry)
-
-    # Lifetime meter at 4,350 kWh; 18.5 kWh produced today.
-    start = dt_util.start_of_local_day() - timedelta(hours=1)
-    async_import_statistics(
-        hass,
-        {
-            "source": "recorder",
-            "statistic_id": "sensor.solar",
-            "name": "Solar",
-            "unit_of_measurement": UnitOfEnergy.KILO_WATT_HOUR,
-            "has_mean": False,
-            "has_sum": True,
-        },
-        [
-            {"start": start, "state": 4350.0, "sum": 1000.0},
-            {"start": start + timedelta(hours=1), "state": 4360.0, "sum": 1010.0},
-            {"start": start + timedelta(hours=2), "state": 4368.5, "sum": 1018.5},
-        ],
-    )
-    await async_wait_recording_done(hass)
-    hass.states.async_set(
-        "sensor.solar",
-        "4368.5",
-        {
-            "unit_of_measurement": "kWh",
-            "state_class": "total_increasing",
-            "friendly_name": "Solar",
-        },
-    )
-
-    client = await hass_ws_client(hass)
-    await client.send_json_auto_id({"type": "inkview/energy_summary", "period": "today"})
-    msg = await client.receive_json()
-    assert msg["success"], msg
-    result = msg["result"]
-    assert result["source"] == "sensors"
-    assert result["meters"] == [{"id": "sensor.solar", "name": "Solar", "kwh": 18.5}]
-
-
-async def test_energy_summary_rejects_unknown_period(
-    hass: HomeAssistant, hass_ws_client
-) -> None:
-    await _setup(hass, _entry(**{CONF_LINK_EXPIRES_AT: time.time() + 3600}))
-    client = await hass_ws_client(hass)
-    await client.send_json_auto_id({"type": "inkview/energy_summary", "period": "decade"})
-    msg = await client.receive_json()
-    assert not msg["success"]

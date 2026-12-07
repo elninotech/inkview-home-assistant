@@ -47,7 +47,11 @@ from .link import (
     entry_link_expiry,
     new_link_expiry,
 )
-from .panel import async_register_panel, async_unregister_panel
+from .panel import (
+    async_load_frontend_url,
+    async_register_panel,
+    async_unregister_panel,
+)
 from .ws_api import async_register_ws
 
 _LOGGER = logging.getLogger(__name__)
@@ -73,18 +77,31 @@ def _ensure_domain_data(hass: HomeAssistant) -> dict[str, Any]:
     )
 
 
-def _panel_enabled(entry: ConfigEntry) -> bool:
+def _sidebar_enabled(entry: ConfigEntry) -> bool:
     if CONF_SHOW_SIDEBAR_PANEL in entry.options:
         return bool(entry.options[CONF_SHOW_SIDEBAR_PANEL])
     return bool(entry.data.get(CONF_SHOW_SIDEBAR_PANEL, True))
 
 
-def _panel_wanted(hass: HomeAssistant, exclude_entry_id: str | None = None) -> bool:
-    return any(
-        _panel_enabled(e) and not e.disabled_by
+def _active_entries(
+    hass: HomeAssistant, exclude_entry_id: str | None = None
+) -> list[ConfigEntry]:
+    return [
+        e
         for e in hass.config_entries.async_entries(DOMAIN)
-        if e.entry_id != exclude_entry_id
-    )
+        if not e.disabled_by and e.entry_id != exclude_entry_id
+    ]
+
+
+@callback
+def _sync_panel(hass: HomeAssistant, exclude_entry_id: str | None = None) -> None:
+    """Keep the panel while any entry is active; list it in the sidebar if
+    any of them asks for that."""
+    entries = _active_entries(hass, exclude_entry_id)
+    if not entries:
+        async_unregister_panel(hass)
+        return
+    async_register_panel(hass, any(_sidebar_enabled(e) for e in entries))
 
 
 def build_session(entry: ConfigEntry) -> dict[str, Any]:
@@ -121,8 +138,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         async_register_ws(hass)
         data[DATA_WS_REGISTERED] = True
 
-    # Backfill a missing expiry before attaching the update listener, so the
-    # write doesn't trigger a reload.
+    # Backfill a missing expiry before the update listener, so it does not reload.
     if entry_link_expiry(entry) is None:
         hass.config_entries.async_update_entry(
             entry, data={**entry.data, CONF_LINK_EXPIRES_AT: new_link_expiry()}
@@ -141,8 +157,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    if _panel_enabled(entry):
-        async_register_panel(hass)
+    await async_load_frontend_url(hass)
+    _sync_panel(hass)
 
     @callback
     def _check_link(_now: Any = None) -> None:
@@ -173,16 +189,13 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Setup re-raises them; a disabled or removed entry shouldn't keep a stale one.
     async_clear_link_issues(hass, entry.entry_id)
 
-    # The entry itself still counts, so a reload (rotate, extend, options)
-    # doesn't pull the panel out from under the user; disabling it does.
-    if not _panel_wanted(hass):
-        async_unregister_panel(hass)
+    # The entry still counts here, so a reload keeps the panel; disabling removes it.
+    _sync_panel(hass)
     return True
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    if not _panel_wanted(hass, entry.entry_id):
-        async_unregister_panel(hass)
+    _sync_panel(hass, entry.entry_id)
 
 
 async def _async_update_listener(
@@ -264,8 +277,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 hass, "InkView", "Extended the InkView link by one year", DOMAIN
             )
 
-    # Credential-changing services are admin-only (a non-admin could DoS or
-    # keep a lapsed link alive); automations/scripts can still call them.
+    # Services that change credentials are admin-only; automations can still call them.
     hass.services.async_register(DOMAIN, SERVICE_REFRESH, _refresh)
     async_register_admin_service(
         hass, DOMAIN, SERVICE_ROTATE_SECRET, _rotate_secret

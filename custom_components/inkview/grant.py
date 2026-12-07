@@ -2,7 +2,7 @@
 `all_sensors` flag, never inferred from an empty list ("read nothing")."""
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -34,13 +34,3 @@ def grant_set(source: Mapping[str, Any]) -> set[str] | None:
         return None
     return {str(v) for v in (source.get(CONF_ALLOWED_ENTITIES) or [])}
 
-
-def combined_grant(sources: Iterable[Mapping[str, Any]]) -> set[str] | None:
-    """Union of sessions' grants (for the panel); None if any grants all."""
-    out: set[str] = set()
-    for source in sources:
-        grant = grant_set(source)
-        if grant is None:
-            return None
-        out |= grant
-    return out

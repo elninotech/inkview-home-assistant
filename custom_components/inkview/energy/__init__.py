@@ -1,1 +1,1 @@
-"""Energy totals and per-period summaries."""
+"""Energy total of the chosen meters."""

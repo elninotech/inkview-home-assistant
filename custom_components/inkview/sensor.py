@@ -11,25 +11,14 @@ from homeassistant.components.sensor import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DATA_COORDINATORS, DOMAIN, VERSION
+from .const import DATA_COORDINATORS, DOMAIN
+from .device import device_info
 from .energy.coordinator import InkViewEnergyCoordinator
 
 _LOGGER = logging.getLogger(__name__)
-
-
-def _device_info(entry: ConfigEntry) -> DeviceInfo:
-    return DeviceInfo(
-        identifiers={(DOMAIN, entry.entry_id)},
-        name=entry.title or "InkView",
-        manufacturer="InkView",
-        model="HA Integration",
-        sw_version=VERSION,
-        entry_type=None,
-    )
 
 
 async def async_setup_entry(
@@ -60,7 +49,7 @@ class InkViewTotalEnergySensor(
     ) -> None:
         super().__init__(coordinator)
         self._attr_unique_id = f"{entry.entry_id}_total_energy"
-        self._attr_device_info = _device_info(entry)
+        self._attr_device_info = device_info(entry)
 
     @property
     def native_value(self) -> float | None:

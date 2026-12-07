@@ -27,8 +27,10 @@ from ..const import (
     MAX_AUTH_BODY_BYTES,
     TOKEN_SCOPE,
     URL_PREFIX,
+    VERSION,
 )
-from ..link import link_expired
+from ..link import async_dismiss_welcome, link_expired
+from ..version_gate import check_min_version
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -119,6 +121,9 @@ class InkViewAuthTokenView(HomeAssistantView):
         if link_expired(session):
             return web.json_response({"error": "link_expired"}, status=401)
 
+        if (outdated := check_min_version(hass, request)) is not None:
+            return outdated
+
         # Empty allowed_entities means "read nothing"; only all_sensors grants all.
         all_sensors = session.get("all_sensors") is True
         allowed_entities: list[str] = list(session.get("allowed_entities") or [])
@@ -144,6 +149,7 @@ class InkViewAuthTokenView(HomeAssistantView):
         )
         if "stats" in session:
             session["stats"].record_token_issued(exp)
+        async_dismiss_welcome(hass, instance_id)
         async_log_entry(
             hass,
             "InkView",
@@ -157,5 +163,7 @@ class InkViewAuthTokenView(HomeAssistantView):
                 "scope": TOKEN_SCOPE,
                 "expires_at": exp,
                 "expires_in": ttl,
+                # Authenticated only: /health omits it to avoid fingerprinting.
+                "integration_version": VERSION,
             }
         )

@@ -10,6 +10,7 @@ from ..auth.bearer import InvalidToken, parse_unverified_subject, verify
 from ..const import DATA_SESSIONS, DOMAIN
 from ..grant import grant_set
 from ..link import link_expired
+from ..version_gate import check_min_version
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -25,7 +26,8 @@ def _reject(session: dict[str, Any] | None, reason: str) -> web.Response:
 def authenticate_bearer(
     request: web.Request,
 ) -> tuple[dict[str, Any], dict[str, Any]] | web.Response:
-    """Return (claims, session) for a valid bearer, else a uniform 401 response."""
+    """Return (claims, session) for a valid bearer, else a uniform 401 response
+    (or a 426 when the server needs a newer integration)."""
     auth = request.headers.get("Authorization", "")
     if not auth.startswith("Bearer "):
         return _reject(None, "missing bearer")
@@ -60,6 +62,9 @@ def authenticate_bearer(
     # Read-only gate: a missing scope counts as "read"; any other scope is refused.
     if claims.get("scope", "read") != "read":
         return _reject(session, "non-read scope")
+
+    if (outdated := check_min_version(hass, request)) is not None:
+        return outdated
 
     return claims, session
 

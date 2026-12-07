@@ -5,8 +5,13 @@ from __future__ import annotations
 import time
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.components.persistent_notification import (
+    async_create as async_create_notification,
+    async_dismiss as async_dismiss_notification,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.network import NoURLAvailableError, get_url
 
 from .const import (
     CONF_LINK_EXPIRES_AT,
@@ -15,7 +20,50 @@ from .const import (
     ISSUE_LINK_EXPIRING,
     LINK_LIFETIME_SECONDS,
     LINK_WARN_SECONDS,
+    NOTIFICATION_WELCOME,
+    PANEL_URL_PATH,
 )
+
+
+def ha_url(hass: HomeAssistant) -> str | None:
+    """The address InkView should use: external first, as it runs in the cloud."""
+    try:
+        return get_url(hass, prefer_external=True)
+    except NoURLAvailableError:
+        return None
+
+
+def link_placeholders(
+    hass: HomeAssistant, instance_id: str, secret_hex: str
+) -> dict[str, str]:
+    """What the InkView app asks for, for flow descriptions (admin-only)."""
+    return {
+        "url": ha_url(hass) or "your Home Assistant address",
+        "instance_id": instance_id,
+        "secret": secret_hex,
+    }
+
+
+def welcome_notification_id(instance_id: str) -> str:
+    return f"{NOTIFICATION_WELCOME}_{instance_id}"
+
+
+def async_show_welcome(hass: HomeAssistant, instance_id: str) -> None:
+    """Point people at the next step. Never include the secret: every user
+    can read notifications."""
+    async_create_notification(
+        hass,
+        "InkView is set up. **Next step:** open the "
+        f"[InkView page](/{PANEL_URL_PATH}) (also in the sidebar) and copy the "
+        "Home Assistant URL, Instance ID and Secret into the InkView app.\n\n"
+        "This message goes away once InkView connects.",
+        title="Connect your InkView",
+        notification_id=welcome_notification_id(instance_id),
+    )
+
+
+def async_dismiss_welcome(hass: HomeAssistant, instance_id: str) -> None:
+    async_dismiss_notification(hass, welcome_notification_id(instance_id))
 
 
 def new_link_expiry(now: float | None = None) -> int:
