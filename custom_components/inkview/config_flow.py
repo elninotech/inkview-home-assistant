@@ -121,11 +121,9 @@ class InkViewConfigFlow(ConfigFlow, domain=DOMAIN):
                         CONF_ALLOWED_ENTITIES: entities,
                         CONF_SHOW_SIDEBAR_PANEL: True,
                     },
-                    # Rendered in the success dialog: everything the InkView app asks for.
+                    # Shown in the success dialog, for the InkView app.
                     description="linked",
-                    description_placeholders=link_placeholders(
-                        self.hass, instance_id, secret_hex
-                    ),
+                    description_placeholders=link_placeholders(instance_id, secret_hex),
                 )
 
         defaults = user_input or {}
@@ -170,9 +168,7 @@ class InkViewConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_abort(
             reason="reauth_successful",
             description_placeholders=link_placeholders(
-                self.hass,
-                self._reauth_entry.data[CONF_INSTANCE_ID],
-                secret_hex,
+                self._reauth_entry.data[CONF_INSTANCE_ID], secret_hex
             ),
         )
 

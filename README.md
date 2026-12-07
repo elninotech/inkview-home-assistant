@@ -46,8 +46,8 @@ folder, then restart Home Assistant.
 1. Go to **Settings → Devices & services → Add integration → InkView**.
 2. Choose what InkView can see: every sensor, the sensors in some rooms, or
    sensors you pick one by one.
-3. Home Assistant shows the **Home Assistant URL**, **Instance ID** and
-   **Secret**. In the InkView app, choose Home Assistant and paste them in.
+3. Home Assistant shows the **Instance ID** and **Secret**. In the InkView
+   app, choose Home Assistant and paste them in.
 
 You can find these details again on the InkView page (in the sidebar, or at
 `/inkview`). To change what InkView can see, open the integration and click

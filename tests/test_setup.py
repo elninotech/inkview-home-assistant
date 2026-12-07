@@ -70,7 +70,7 @@ async def test_pre_expiry_entry_gets_a_full_year(
     msg = await client.receive_json()
     assert msg["success"]
     assert msg["result"]["sessions"][0]["link_expires_at"] == expires_at
-    assert "ha_url" in msg["result"]
+    assert "ha_url" not in msg["result"]
 
 
 async def test_extend_link_service(hass: HomeAssistant) -> None:

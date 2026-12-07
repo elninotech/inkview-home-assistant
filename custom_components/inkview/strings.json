@@ -25,10 +25,10 @@
     },
     "abort": {
       "already_configured": "This InkView connection is already set up.",
-      "reauth_successful": "New link created. In the InkView app, choose **Home Assistant** and paste in:\n\n**Home Assistant URL**\n`{url}`\n\n**Instance ID**\n`{instance_id}`\n\n**Secret**\n`{secret}`\n\nLost these? Open **InkView** from the sidebar, or go to `/inkview`. The link stays valid for a year."
+      "reauth_successful": "New link created. In the InkView app, choose **Home Assistant** and paste in:\n\n**Instance ID**\n`{instance_id}`\n\n**Secret**\n`{secret}`\n\nLost these? Open **InkView** from the sidebar, or go to `/inkview`. The link stays valid for a year."
     },
     "create_entry": {
-      "linked": "InkView is ready. In the InkView app, choose **Home Assistant** and paste in:\n\n**Home Assistant URL**\n`{url}`\n\n**Instance ID**\n`{instance_id}`\n\n**Secret**\n`{secret}`\n\nLost these? Open **InkView** from the sidebar, or go to `/inkview`. The link stays valid for a year."
+      "linked": "InkView is ready. In the InkView app, choose **Home Assistant** and paste in:\n\n**Instance ID**\n`{instance_id}`\n\n**Secret**\n`{secret}`\n\nLost these? Open **InkView** from the sidebar, or go to `/inkview`. The link stays valid for a year."
     }
   },
   "options": {

@@ -10,7 +10,6 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 
 from .const import CONF_LINK_EXPIRES_AT, DATA_SESSIONS, DOMAIN
-from .link import ha_url
 from .version_gate import update_required
 
 _LOGGER = logging.getLogger(__name__)
@@ -37,7 +36,6 @@ def _credentials_payload(hass: HomeAssistant) -> dict[str, Any]:
         )
     return {
         "sessions": out,
-        "ha_url": ha_url(hass),
         "update_required": update_required(hass),
     }
 

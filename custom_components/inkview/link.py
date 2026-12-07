@@ -11,7 +11,6 @@ from homeassistant.components.persistent_notification import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.helpers.network import NoURLAvailableError, get_url
 
 from .const import (
     CONF_LINK_EXPIRES_AT,
@@ -25,23 +24,9 @@ from .const import (
 )
 
 
-def ha_url(hass: HomeAssistant) -> str | None:
-    """The address InkView should use: external first, as it runs in the cloud."""
-    try:
-        return get_url(hass, prefer_external=True)
-    except NoURLAvailableError:
-        return None
-
-
-def link_placeholders(
-    hass: HomeAssistant, instance_id: str, secret_hex: str
-) -> dict[str, str]:
+def link_placeholders(instance_id: str, secret_hex: str) -> dict[str, str]:
     """What the InkView app asks for, for flow descriptions (admin-only)."""
-    return {
-        "url": ha_url(hass) or "your Home Assistant address",
-        "instance_id": instance_id,
-        "secret": secret_hex,
-    }
+    return {"instance_id": instance_id, "secret": secret_hex}
 
 
 def welcome_notification_id(instance_id: str) -> str:
@@ -55,7 +40,7 @@ def async_show_welcome(hass: HomeAssistant, instance_id: str) -> None:
         hass,
         "InkView is set up. **Next step:** open the "
         f"[InkView page](/{PANEL_URL_PATH}) (also in the sidebar) and copy the "
-        "Home Assistant URL, Instance ID and Secret into the InkView app.\n\n"
+        "Instance ID and Secret into the InkView app.\n\n"
         "This message goes away once InkView connects.",
         title="Connect your InkView",
         notification_id=welcome_notification_id(instance_id),

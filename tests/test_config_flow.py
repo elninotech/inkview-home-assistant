@@ -65,7 +65,7 @@ async def test_setup_generates_and_shows_the_link(hass: HomeAssistant) -> None:
     placeholders = result["description_placeholders"]
     assert placeholders["instance_id"] == data[CONF_INSTANCE_ID]
     assert placeholders["secret"] == data[CONF_SECRET]
-    assert placeholders["url"]
+    assert "url" not in placeholders
 
 
 class _Request:

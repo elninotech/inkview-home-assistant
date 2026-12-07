@@ -111,7 +111,6 @@ class InkViewPanel extends HTMLElement {
       .sendMessagePromise({ type: "inkview/credentials" })
       .then((res) => {
         this._creds = Array.isArray(res?.sessions) ? res.sessions : [];
-        this._haUrl = typeof res?.ha_url === "string" ? res.ha_url : null;
         this._update = res?.update_required || null;
         this._credsError = null;
         this._renderCredentials();
@@ -309,7 +308,7 @@ class InkViewPanel extends HTMLElement {
     this.shadowRoot.getElementById("connect-intro").innerHTML = onboarding
       ? `<ol class="steps">
           <li>Open the InkView app and add <strong>Home Assistant</strong>.</li>
-          <li>Copy the three values below into it.</li>
+          <li>Copy the Instance ID and Shared secret below into it.</li>
           <li>That's it. This page shows <strong>InkView connected</strong> at the bottom once InkView checks in, within a few minutes.</li>
         </ol>`
       : `<p class="lede">In the InkView app, choose Home Assistant and paste these in. You can come back here any time.</p>`;
@@ -325,16 +324,7 @@ class InkViewPanel extends HTMLElement {
   _credFieldsHtml(s, idPrefix) {
     const instance = esc(s.instance_id || "");
     const secret = esc(s.secret || "");
-    const url = esc(this._haUrl || "");
     return `
-      ${url ? `
-      <div class="field">
-        <label for="${idPrefix}-url">Home Assistant URL</label>
-        <div class="field-row">
-          <code class="value" id="${idPrefix}-url">${url}</code>
-          <button class="btn" data-copy="${url}">Copy</button>
-        </div>
-      </div>` : ""}
       <div class="field">
         <label for="${idPrefix}-id">Instance ID</label>
         <div class="field-row">
